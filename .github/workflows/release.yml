@@ -588,10 +588,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # jpackage refuses an app image made by another jpackage version, so this job must use the
+      # same Temurin build as the RPM and DEB containers, which always fetch the newest. The
+      # runner's preinstalled one can lag behind (25.0.5+8 against 25.0.5.1+2), and pinning the
+      # containers to it fails once Adoptium stops serving the superseded build: so fetch the
+      # newest here too. A release landing between the jobs makes jpackage fail, not mispackage.
       - uses: actions/setup-java@v5
         with:
           java-version: '25'
           distribution: 'temurin'
+          check-latest: true
       - uses: actions/download-artifact@v8
         with:
           name: jterm-jar
@@ -666,7 +672,7 @@ jobs:
       # "Module jdk.management.jfr not found". Temurin ships the complete jmod set.
       - uses: actions/setup-java@v5
         with:
-          java-version: '25'
+          java-version: '25'      # the newest, like build-linux-image (check-latest)
           distribution: 'temurin'
       - uses: actions/download-artifact@v8
         with:
@@ -763,7 +769,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
-          java-version: '25'      # Temurin ships jpackage + the complete jmod set
+          java-version: '25'      # the newest, like build-linux-image (check-latest)
           distribution: 'temurin'
       - uses: actions/download-artifact@v8
         with:
@@ -815,13 +821,14 @@ jobs:
           dst="dist/jterm_${{ needs.version.outputs.version }}_amd64.deb"
           [ "$src" != "$dst" ] && mv "$src" "$dst" || true
           ls -la dist
-      # Installs the DEB and starts the installed jterm once with -XX:AOTMode=on. xdg-utils goes
-      # in first: the package's postinst calls xdg-desktop-menu, and this minimal image has no
-      # applications folder for it.
+      # Installs the DEB and starts the installed jterm once with -XX:AOTMode=on. The package's
+      # postinst runs xdg-desktop-menu, which fails without the system menu folders a desktop
+      # provides and this minimal image lacks ("No writable system menu directory found"); xdg-utils
+      # goes in first so that postinst always runs it the same way.
       - name: Check AOT cache in the installed DEB
         run: |
           apt-get install -y --no-install-recommends xvfb xauth xdg-utils libxext6 libxrender1 libxtst6 libxi6 fontconfig fonts-dejavu-core
-          mkdir -p /usr/share/applications
+          mkdir -p /etc/xdg/menus /usr/share/applications /usr/share/desktop-directories
           apt-get install -y ./dist/*.deb
           xvfb-run -a .github/build-aot-cache.sh --verify-only /opt/jterm/bin/jterm
       - uses: actions/upload-artifact@v7

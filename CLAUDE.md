@@ -247,6 +247,11 @@ as CSI would wedge it permanently. Sharp edges, all commented in place:
 
 The **Snap** has none of this: classic confinement spawns the shell directly, in the same namespace
 and devpts as the PTY. Its analogous defect is env leakage, handled by `terminal.local.SnapEnvironment`.
+Its launcher also passes `-Djna.library.path=/snap/core24/current/lib/<triplet>`: the JRE runs on
+core24's libc, but JNA looks libraries up by name, and with no `libutil.so` in core24, pty4j's
+`util` resolved to the **host's** `libutil.so.1`. On a host newer than core24 (Ubuntu 26.04) that
+needs a newer libc ("GLIBC_ABI_DT_X86_64_PLT not found") and the local terminal never started
+(2.0.0, reproduced on an Ubuntu 26.04 VM). Any JNA library the snap loads by name has this hazard.
 
 The sandbox also breaks `java.awt.Desktop`: AWT resolves a URL handler through gio, which sees only
 the runtime's filesystem, so `isSupported(BROWSE)` is **false** in the Flatpak and every link (Help →

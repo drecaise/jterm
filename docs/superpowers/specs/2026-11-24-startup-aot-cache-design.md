@@ -12,8 +12,18 @@ section 3a). Built the same day on `feature/aot-startup`, every package wired in
 - **DMG** tested on the Intel macOS VM (in the desktop session): cache recorded before the re-sign,
   signature valid, jpackage's DMG copy measured losing the jar's time (…672 → …695) and the restore
   putting it back, the launcher in the mounted DMG verified.
-- Not tested before CI: **Snap** (no snapcraft build here), Apple Silicon.
-- Open: S1 (the Windows runner's desktop session) and S4 (JDK 25 warnings with SSH, SFTP, RDP).
+- **Snap** tested on an Ubuntu 26.04 desktop VM (snapcraft in LXD, then the job's steps): recorded
+  through the installed snap (49.8 MB), packed in with the jar's time kept, the reinstalled snap
+  verified. It first needed a fix of an older snap bug: on hosts newer than core24 the snap's
+  terminal never started (JNA loaded the host's `libutil.so.1`), now `jna.library.path` points at
+  core24 (CLAUDE.md, the Snap paragraph).
+- CI, run 45452741945 (`038d911`): **MSI, DMG x64, DMG arm64, Flatpak, Snap, RPM el9, RPM el10
+  passed**, each including the check of the installed package. The DEB built, but its check failed
+  in jpackage's postinst (the minimal image has no system menu folders for `xdg-desktop-menu`):
+  fixed in `d54340b` and verified in the same image locally. Earlier runs found the jpackage
+  version mismatch between Linux jobs (all now fetch the newest Temurin) and the snap bug.
+- S1 answered: the Windows runner has a desktop session (cache recorded in 17 s). Open: S4 (JDK 25
+  warnings with SSH, SFTP, RDP in daily use).
 
 **Trigger:** the Windows MSI starts slowly on the user's work laptop. The first idea was to load the
 RDP classes on demand. The measurements below show RDP is already loaded on demand, and that the
@@ -232,8 +242,8 @@ The training rule was loosened for the Flatpak: done once the first terminal **p
 3 s, alive or not, because `flatpak-spawn --host` has no portal inside a build sandbox.
 
 Tested locally: MSI (Win11 VM, real install under a second account), RPM el9 and el10 and DEB
-(Podman, installed and verified), Flatpak (CI image in Podman), DMG (Intel macOS VM). Not tested
-before CI: Snap.
+(Podman, installed and verified), Flatpak (CI image in Podman), DMG (Intel macOS VM), Snap (Ubuntu
+26.04 VM).
 
 **A training run must fail unless it completes.** On the Mac, started from an SSH session (no
 desktop), `new JFrame()` threw `HeadlessException`; AWT then shut down by itself and the JVM exited
