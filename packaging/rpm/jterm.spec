@@ -69,6 +69,11 @@ APPLICATION_DESCRIPTION
 rm -rf %{buildroot}
 install -d -m 755 %{buildroot}APPLICATION_DIRECTORY
 cp -r %{_sourcedir}APPLICATION_DIRECTORY/* %{buildroot}APPLICATION_DIRECTORY
+# The JVM uses the AOT cache (lib/app/jterm.aot) only while jterm.jar's modification time is the
+# one the cache was recorded with, and jpackage copies the app image without its file times.
+# release.yml replaces JTERM_JAR_MTIME (seconds since the epoch) with the recorded time; left as it
+# is, touch fails and so does the build.
+touch -m -d @JTERM_JAR_MTIME %{buildroot}APPLICATION_DIRECTORY/lib/app/jterm.jar
 # Relocate the jpackage-generated desktop entry (lib/jterm-jterm.desktop) to
 # the standard XDG location under its canonical name. Picked up by the
 # auto-generated file list below, so RPM owns and removes it.

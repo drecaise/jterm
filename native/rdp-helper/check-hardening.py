@@ -30,7 +30,9 @@ import subprocess
 import sys
 
 def is_ours(name):
-    return name.lower().startswith(("jterm-rdp-helper", "libfreerdp", "libwinpr", "freerdp", "winpr"))
+    # jterm_msi_ca: the MSI's custom action (packaging/windows/msi-ca), checked by the MSI job.
+    return name.lower().startswith(("jterm-rdp-helper", "libfreerdp", "libwinpr", "freerdp", "winpr",
+                                    "jterm_msi_ca"))
 
 
 # ---------------------------------------------------------------------------------------------- ELF

@@ -21,7 +21,7 @@
     </licenses>
 
     <properties>
-        <maven.compiler.release>21</maven.compiler.release>
+        <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <main.class>com.katmoda.jterm.app.Main</main.class>
 
@@ -256,6 +256,11 @@
                                         <Add-Opens>java.desktop/sun.awt.X11</Add-Opens>
                                         <!-- macOS native full screen for RDP desktops (FullScreenWindow). -->
                                         <Add-Exports>java.desktop/com.apple.eawt</Add-Exports>
+                                        <!-- JDK 24+ warns when a library calls a restricted method
+                                             (FlatLaf's System.load, JNA, pty4j). jpackage launchers
+                                             run in classpath mode and ignore this, so release.yml
+                                             passes the same as a java-option. -->
+                                        <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                                     </manifestEntries>
                                 </transformer>
                                 <transformer

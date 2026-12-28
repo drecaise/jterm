@@ -8,7 +8,7 @@ name: Release
 #     artifacts you can download to test; does NOT touch any Release.
 #
 # Artifacts produced:
-#   - jterm-<version>.jar       cross-platform fat jar (needs a JRE 21)
+#   - jterm-<version>.jar       cross-platform fat jar (needs a JRE 25)
 #   - jterm-<version>.msi       Windows installer (bundles a JRE, via jpackage)
 #   - jterm-<version>-arm64.dmg macOS installer, Apple Silicon (bundles a JRE, via jpackage)
 #   - jterm-<version>-x64.dmg   macOS installer, Intel / x86_64 VMs (bundles a JRE, via jpackage)
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: 'temurin'
           cache: maven
       - name: Set project version
@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
-          java-version: '21'      # Temurin ships jpackage; WiX is preinstalled on the runner
+          java-version: '25'      # Temurin ships jpackage; WiX is preinstalled on the runner
           distribution: 'temurin'
           cache: maven
       - name: Set project version
@@ -204,33 +204,97 @@ jobs:
           JAVA
           javac -cp target/jterm.jar -d icontmp icontmp/RenderIco.java
           java -cp "icontmp;target/jterm.jar" -Djava.awt.headless=true RenderIco app.ico
-      - name: Build MSI
+      # Three steps (app image, AOT cache, MSI) because the AOT cache has to be recorded by the
+      # image's own launcher and runtime, after the last change to its jar and before the installer
+      # (docs/superpowers/specs/2026-11-24-startup-aot-cache-design.md).
+      - name: Build app image
         shell: bash
         run: |
-          mkdir -p staging/rdp dist
+          mkdir -p staging/rdp image
           cp target/jterm.jar staging/
           # --input lands in the install's app\ dir: the helper (and its DLLs, which Windows loads
           # from the exe's own directory first) ends up in app\rdp\, where RdpHelperLocator looks.
           # No jars there, so jpackage's classpath stays jterm.jar alone.
           cp -a native/rdp-helper/build/stage/. staging/rdp/
+          # The launcher runs in classpath mode and ignores the jar manifest's
+          # Enable-Native-Access, so it is passed here (JDK 24+ warns otherwise).
           jpackage \
-            --type msi \
+            --type app-image \
             --name jterm \
             --app-version "${{ needs.version.outputs.app_version }}" \
             --input staging \
             --main-jar jterm.jar \
             --main-class com.katmoda.jterm.app.Main \
+            --java-options "--enable-native-access=ALL-UNNAMED" \
             --vendor "Mark Moses" \
             --description "Tabbed, splittable terminal emulator with SSH sessions" \
-            --win-menu --win-menu-group jterm \
-            --win-shortcut --win-dir-chooser --win-per-user-install \
-            --dest dist \
+            --dest image \
             --icon app.ico
+      # Starts jterm (the runner has a desktop session), records its startup, builds
+      # app\jterm.aot, names it in app\jterm.cfg and checks a start with -XX:AOTMode=on.
+      - name: Build AOT cache
+        shell: pwsh
+        run: .github/build-aot-cache.ps1 -AppImage image/jterm
+      # The MSI custom action that puts the installed jar's time back (packaging/windows/msi-ca):
+      # an MSI cabinet keeps file times as local time in 2-second steps, which would make the JVM
+      # drop the AOT cache on every machine outside the runner's time zone. It runs inside msiexec,
+      # so it gets the helper's exploit-mitigation checks.
+      - name: Build MSI custom action
+        shell: cmd
+        run: packaging\windows\msi-ca\build.cmd "%GITHUB_WORKSPACE%\msica"
+      - name: Check MSI custom action hardening
+        shell: bash
+        run: python native/rdp-helper/check-hardening.py msica
+      - name: Build MSI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist, msires | Out-Null
+          Copy-Item packaging/windows/main.wxs msires/
+          # main.wxs takes the DLL and the jar's recorded time (FILETIME, UTC) from here. Read after
+          # the AOT cache step: the time must be the one the cache was recorded with.
+          $jar = Get-Item image/jterm/app/jterm.jar
+          $dll = (Resolve-Path msica/jterm_msi_ca.dll).Path
+          @(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<Include xmlns="http://schemas.microsoft.com/wix/2006/wi">'
+            "  <?define JtermCaDll=`"$dll`" ?>"
+            "  <?define JtermJarFileTime=`"$($jar.LastWriteTimeUtc.ToFileTimeUtc())`" ?>"
+            '</Include>'
+          ) | Set-Content -Encoding utf8 msires/overrides.wxi
+          Get-Content msires/overrides.wxi
+          jpackage `
+            --type msi `
+            --name jterm `
+            --app-version "${{ needs.version.outputs.app_version }}" `
+            --app-image image/jterm `
+            --resource-dir msires `
+            --vendor "Mark Moses" `
+            --description "Tabbed, splittable terminal emulator with SSH sessions" `
+            --win-menu --win-menu-group jterm `
+            --win-shortcut --win-dir-chooser --win-per-user-install `
+            --dest dist
+          if ($LASTEXITCODE -ne 0) { throw "jpackage failed: $LASTEXITCODE" }
           # jpackage names the file jterm-<app_version>.msi; give it the display version.
-          src="dist/jterm-${{ needs.version.outputs.app_version }}.msi"
-          dst="dist/jterm-${{ needs.version.outputs.version }}.msi"
-          [ "$src" != "$dst" ] && mv "$src" "$dst" || true
-          ls -la dist
+          $src = "dist/jterm-${{ needs.version.outputs.app_version }}.msi"
+          $dst = "dist/jterm-${{ needs.version.outputs.version }}.msi"
+          if ($src -ne $dst) { Move-Item $src $dst }
+          Get-ChildItem dist
+      # The cache is only used while the jar keeps the time it was recorded with, so check the
+      # installed copy too: per-user install, one start with -XX:AOTMode=on, uninstall. The runner
+      # runs in UTC, where the cabinet's local-time shift doesn't show, so it is moved to a zone
+      # with an offset first: this is what makes the custom action's work visible here.
+      - name: Check AOT cache in the installed MSI
+        shell: pwsh
+        run: |
+          Set-TimeZone -Id "W. Europe Standard Time"
+          $msi = (Get-ChildItem dist\*.msi | Select-Object -First 1).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v msi-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 40; throw "MSI install failed: $($p.ExitCode)" }
+          try {
+            .github/build-aot-cache.ps1 -AppImage "$env:LOCALAPPDATA\jterm" -VerifyOnly
+          } finally {
+            Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait | Out-Null
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-msi
@@ -265,12 +329,26 @@ jobs:
           cp -a /var/lib/flatpak /var/lib/flatpak.upper
           rm -rf /var/lib/flatpak
           mv /var/lib/flatpak.upper /var/lib/flatpak
+      # The jterm module records the AOT cache by starting jterm once inside the build sandbox
+      # (--socket=x11 build arg): it needs a display. The image ships Xvfb.
+      - name: Start a display for the AOT cache
+        run: |
+          nohup Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: jterm-${{ needs.version.outputs.version }}.flatpak
           manifest-path: packaging/flatpak/com.katmoda.jterm.yml
           cache-key: flatpak-builder-${{ github.sha }}
           upload-artifact: false   # the next step uploads it; the action's copy doubled the storage
+      # Installs the bundle and starts it once with -XX:AOTMode=on: checks that ostree's time 0 is
+      # the one the cache was recorded with. flatpak run passes no environment by itself.
+      - name: Check AOT cache in the installed Flatpak
+        run: |
+          flatpak install -y --noninteractive jterm-*.flatpak
+          printf '%s\n' '#!/bin/sh' 'exec flatpak run --env=JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS" com.katmoda.jterm' > fp-jterm
+          chmod +x fp-jterm
+          .github/build-aot-cache.sh --verify-only ./fp-jterm
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-flatpak
@@ -294,7 +372,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
-          java-version: '21'      # Temurin ships jpackage; macOS builds the .dmg natively
+          java-version: '25'      # Temurin ships jpackage; macOS builds the .dmg natively
           distribution: 'temurin'
           cache: maven
       - name: Set project version
@@ -378,6 +456,7 @@ jobs:
             --main-jar jterm.jar \
             --main-class com.katmoda.jterm.app.Main \
             --java-options "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED" \
+            --java-options "--enable-native-access=ALL-UNNAMED" \
             --vendor "Mark Moses" \
             --description "Tabbed, splittable terminal emulator with SSH sessions" \
             --dest appimage \
@@ -390,6 +469,11 @@ jobs:
           mic="jterm sends your microphone to a remote desktop only when you allow it for that connection."
           /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription $mic" appimage/jterm.app/Contents/Info.plist \
             || /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string $mic" appimage/jterm.app/Contents/Info.plist
+          # The AOT cache goes into the bundle before the re-sign below, so the signature covers it
+          # (docs/superpowers/specs/2026-11-24-startup-aot-cache-design.md). The runner has a GUI
+          # session: jterm starts once and leaves by itself.
+          .github/build-aot-cache.sh appimage/jterm.app/Contents/MacOS/jterm \
+            appimage/jterm.app/Contents/app/jterm.aot appimage/jterm.app/Contents/app/jterm.cfg
           codesign --force --sign - appimage/jterm.app
           codesign --verify --deep --strict appimage/jterm.app
           jpackage \
@@ -400,6 +484,9 @@ jobs:
             --vendor "Mark Moses" \
             --description "Tabbed, splittable terminal emulator with SSH sessions" \
             --dest dist
+          # jpackage copies the bundle into the image without its file times: put the jar's back.
+          sh .github/dmg-restore-jar-time.sh "dist/jterm-${{ needs.version.outputs.app_version }}.dmg" \
+            "$(stat -f %m appimage/jterm.app/Contents/app/jterm.jar)"
           # jpackage names the file jterm-<app_version>.dmg; give it the display version.
           src="dist/jterm-${{ needs.version.outputs.app_version }}.dmg"
           dst="dist/jterm-${{ needs.version.outputs.version }}-${{ matrix.arch }}.dmg"
@@ -420,6 +507,9 @@ jobs:
           codesign --verify --deep --strict "$mnt/jterm.app"
           /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$mnt/jterm.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$mnt/jterm.app/Contents/Info.plist"
+          # The launcher as shipped, from the read-only image, with -XX:AOTMode=on: fails when the
+          # jar's time or anything else no longer matches the cache.
+          .github/build-aot-cache.sh --verify-only "$mnt/jterm.app/Contents/MacOS/jterm"
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-dmg-${{ matrix.arch }}
@@ -454,11 +544,33 @@ jobs:
         id: snapcraft
         with:
           path: packaging/snap
-      - name: Rename snap
+      # The AOT cache (docs/superpowers/specs/2026-11-24-startup-aot-cache-design.md) is recorded
+      # through the installed snap, because its patched JRE only runs from /snap, and then packed
+      # into the same snap. unsquashfs and snap pack keep the jar's modification time, which the
+      # cache is tied to; the launcher names the cache only when it is there.
+      - name: Install Xvfb and squashfs tools
+        run: sudo apt-get update && sudo apt-get install -y xvfb squashfs-tools
+      - name: Record AOT cache through the installed snap
+        run: |
+          sudo snap install --dangerous --classic "${{ steps.snapcraft.outputs.snap }}"
+          xvfb-run -a .github/build-aot-cache.sh --record-only /snap/bin/jterm "$PWD/jterm.aot"
+          sudo snap remove --purge jterm
+      - name: Pack AOT cache into the snap
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          mv "${{ steps.snapcraft.outputs.snap }}" "jterm-${VERSION}.snap"
+          sudo unsquashfs -d snaproot "${{ steps.snapcraft.outputs.snap }}"
+          sudo install -m 644 jterm.aot snaproot/share/jterm/jterm.aot
+          mkdir packed
+          sudo snap pack snaproot packed
+          sudo chown "$(id -u):$(id -g)" packed/*.snap
+          mv packed/*.snap "jterm-${VERSION}.snap"
+          sudo rm -rf snaproot packed
+      - name: Check AOT cache in the installed snap
+        run: |
+          sudo snap install --dangerous --classic jterm-*.snap
+          xvfb-run -a .github/build-aot-cache.sh --verify-only /snap/bin/jterm
+          sudo snap remove --purge jterm
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-snap
@@ -466,8 +578,59 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  build-rpm:
+  # One Linux app image for the RPMs and the DEB, with its AOT cache recorded here, once: the
+  # cache belongs to the jar and the jlinked Temurin runtime, which are the same on every
+  # distribution, and Rocky 10 has no Xvfb to record it in. Packed as a tar, because an artifact
+  # zip would lose the jar's modification time, which the cache is tied to. Each packaging job adds
+  # its own RDP helper under lib/app/rdp (no classes, so the cache doesn't change).
+  build-linux-image:
     needs: [version, build-jar]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - uses: actions/download-artifact@v8
+        with:
+          name: jterm-jar
+          path: dist-jar
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # The launcher runs in classpath mode and ignores the jar manifest, so Add-Opens (WM_CLASS)
+      # and Enable-Native-Access are passed as java-options.
+      - name: Build app image
+        run: |
+          mkdir -p staging image
+          cp dist-jar/jterm.jar staging/
+          jpackage \
+            --type app-image \
+            --name jterm \
+            --app-version "${{ needs.version.outputs.app_version }}" \
+            --input staging \
+            --main-jar jterm.jar \
+            --main-class com.katmoda.jterm.app.Main \
+            --java-options "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED" \
+            --java-options "--enable-native-access=ALL-UNNAMED" \
+            --vendor "Mark Moses" \
+            --description "Tabbed, splittable terminal emulator with SSH sessions" \
+            --icon dist-jar/com.katmoda.jterm-256.png \
+            --dest image
+      - name: Build AOT cache
+        run: xvfb-run -a .github/build-aot-cache.sh image/jterm/bin/jterm image/jterm/lib/app/jterm.aot image/jterm/lib/app/jterm.cfg
+      - name: Pack app image
+        run: tar -C image -cf jterm-linux-image.tar jterm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jterm-linux-image
+          path: jterm-linux-image.tar
+          if-no-files-found: error
+          # Only the packaging jobs of this run read it (~200 MB): keep it for the shortest time.
+          retention-days: 1
+
+  build-rpm:
+    needs: [version, build-linux-image]
     runs-on: ubuntu-latest
     # Build inside a Rocky Linux container so the RPM (and its dependency
     # metadata) is native to that distro. A matrix produces one RPM per major
@@ -503,12 +666,11 @@ jobs:
       # "Module jdk.management.jfr not found". Temurin ships the complete jmod set.
       - uses: actions/setup-java@v5
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: 'temurin'
       - uses: actions/download-artifact@v8
         with:
-          name: jterm-jar
-          path: dist-jar
+          name: jterm-linux-image
       # RDP helper: built in this job's own container so it links this distribution's OpenSSL.
       # FreeRDP is built once per (distribution, pin) and cached; the helper is always rebuilt.
       - name: Install RDP helper build dependencies
@@ -535,57 +697,45 @@ jobs:
         run: python3 native/rdp-helper/smoke-test.py --expect-sandbox full native/rdp-helper/build/stage/jterm-rdp-helper
       - name: Build RPM
         run: |
-          mkdir -p staging/rdp dist
-          cp dist-jar/jterm.jar staging/
-          # --input lands in /opt/jterm/lib/app: the helper and its libraries (RPATH $ORIGIN) end
-          # up in lib/app/rdp/, where RdpHelperLocator looks. No jars there, so the classpath is
-          # still jterm.jar alone; jpackage's ldd scan adds only system libraries (OpenSSL, zlib)
-          # to Requires, since the bundled ones resolve inside the image.
-          cp -a native/rdp-helper/build/stage/. staging/rdp/
-          ICON_ARG=""
-          [ -f dist-jar/com.katmoda.jterm-256.png ] && ICON_ARG="--icon dist-jar/com.katmoda.jterm-256.png"
-          # jpackage takes a single --resource-dir, so assemble one holding both
-          # the RPM-specific spec override (packaging/rpm) and the shared desktop
-          # entry (packaging/linux).
-          mkdir -p rpmres
+          mkdir -p image dist rpmres
+          tar -C image -xf jterm-linux-image.tar
+          # The helper ends up in /opt/jterm/lib/app/rdp, where RdpHelperLocator looks.
+          mkdir -p image/jterm/lib/app/rdp
+          cp -a native/rdp-helper/build/stage/. image/jterm/lib/app/rdp/
           cp packaging/rpm/jterm.spec packaging/linux/jterm.desktop rpmres/
-          # jpackage rpm/deb versions may not contain dashes, so use the floored
-          # numeric app_version (same as the MSI/DMG), not the display version.
-          #
-          # --resource-dir swaps in jterm.desktop, whose StartupWMClass lets GNOME
-          # match the running window to the launcher. The matching WM_CLASS is set
-          # reflectively by app.Main, which needs the explicit --add-opens: the
-          # jpackage launcher starts the app in classpath mode (app.classpath +
-          # app.mainclass in jterm.cfg), so the jar manifest's Add-Opens attribute
-          # is never honored.
-          #
-          # --linux-package-deps: Java Sound (RDP sound) needs ALSA's libasound.so.2, which the
-          # bundled runtime's libjsound.so links but jpackage's own dependency scan left out of
-          # the RPM (checked with rpm -qR). The DEB job names the same library by package.
-          # libcups.so.2 likewise: Java's printing (RDP print jobs) opens it at run time, so no scan
-          # sees it, and without it the print dialog lists no printers.
+          # jpackage copies the app image without its file times; the spec's %install puts the
+          # jar's back, from the time the AOT cache was recorded with.
+          sed -i "s/JTERM_JAR_MTIME/$(stat -c %Y image/jterm/lib/app/jterm.jar)/" rpmres/jterm.spec
           jpackage \
             --type rpm \
             --name jterm \
             --app-version "${{ needs.version.outputs.app_version }}" \
-            --input staging \
-            --main-jar jterm.jar \
-            --main-class com.katmoda.jterm.app.Main \
-            --java-options "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED" \
+            --app-image image/jterm \
             --vendor "Mark Moses" \
             --description "Tabbed, splittable terminal emulator with SSH sessions" \
             --linux-shortcut --linux-menu-group "System;TerminalEmulator;" \
             --linux-package-deps 'libasound.so.2()(64bit), libcups.so.2()(64bit)' \
             --resource-dir rpmres \
-            --dest dist \
-            $ICON_ARG
-          # jpackage names the file jterm-<app_version>-1.<dist>.x86_64.rpm; give
-          # it the display version while keeping the release + dist tag (.elN) so
-          # the RPM is self-identifying.
+            --dest dist
           dist_tag="$(rpm --eval '%{?dist}')"
           src="$(ls dist/*.rpm)"
           mv "$src" "dist/jterm-${{ needs.version.outputs.version }}-1${dist_tag}.x86_64.rpm"
           ls -la dist
+      # Installs the RPM and starts the installed jterm once with -XX:AOTMode=on: anything in
+      # packaging that changed the jar's time shows here. Rocky 10 has no Xvfb, so it gets a
+      # headless Xwayland (xwfb-run, weston from EPEL).
+      - name: Check AOT cache in the installed RPM
+        run: |
+          dnf -y install libXext libXrender libXtst libXi fontconfig dejavu-sans-mono-fonts
+          if dnf -y install xorg-x11-server-Xvfb; then
+            xrun="xvfb-run -a"
+          else
+            dnf -y install epel-release
+            dnf -y --enablerepo=crb install xwayland-run weston
+            xrun="xwfb-run -c weston --"
+          fi
+          dnf -y install ./dist/*.rpm
+          $xrun .github/build-aot-cache.sh --verify-only /opt/jterm/bin/jterm
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-rpm-${{ matrix.el }}
@@ -594,10 +744,10 @@ jobs:
           retention-days: 3
 
   build-deb:
-    needs: [version, build-jar]
+    needs: [version, build-linux-image]
     runs-on: ubuntu-latest
     # Build inside an Ubuntu 26.04 LTS container so the .deb (and its bundled JRE)
-    # targets that release. Reuse the fat jar + square PNG icons from build-jar.
+    # targets that release. Packages the app image (with its AOT cache) from build-linux-image.
     container:
       image: ubuntu:26.04
     steps:
@@ -613,12 +763,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
         with:
-          java-version: '21'      # Temurin ships jpackage + the complete jmod set
+          java-version: '25'      # Temurin ships jpackage + the complete jmod set
           distribution: 'temurin'
       - uses: actions/download-artifact@v8
         with:
-          name: jterm-jar
-          path: dist-jar
+          name: jterm-linux-image
       # RDP helper: same as build-rpm (see there), built against Ubuntu 26.04's OpenSSL.
       - name: Install RDP helper build dependencies
         run: sh native/rdp-helper/install-build-deps-linux.sh
@@ -644,43 +793,37 @@ jobs:
         run: python3 native/rdp-helper/smoke-test.py --expect-sandbox full native/rdp-helper/build/stage/jterm-rdp-helper
       - name: Build DEB
         run: |
-          mkdir -p staging/rdp dist
-          cp dist-jar/jterm.jar staging/
-          cp -a native/rdp-helper/build/stage/. staging/rdp/
-          ICON_ARG=""
-          [ -f dist-jar/com.katmoda.jterm-256.png ] && ICON_ARG="--icon dist-jar/com.katmoda.jterm-256.png"
-          # rpm/deb versions may not contain dashes, so use the floored numeric
-          # app_version (same as the MSI/DMG), not the display version.
-          #
-          # --resource-dir points at the shared packaging/linux/jterm.desktop
-          # (with StartupWMClass=jterm), which lets GNOME match the running window
-          # to the launcher (one dock icon). The matching WM_CLASS is set
-          # reflectively by app.Main, which needs the explicit --add-opens because
-          # the jpackage launcher runs in classpath mode and never honors the jar
-          # manifest's Add-Opens attribute.
+          mkdir -p image dist
+          tar -C image -xf jterm-linux-image.tar
+          mkdir -p image/jterm/lib/app/rdp
+          cp -a native/rdp-helper/build/stage/. image/jterm/lib/app/rdp/
           jpackage \
             --type deb \
             --name jterm \
             --app-version "${{ needs.version.outputs.app_version }}" \
-            --input staging \
-            --main-jar jterm.jar \
-            --main-class com.katmoda.jterm.app.Main \
-            --java-options "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED" \
+            --app-image image/jterm \
             --vendor "Mark Moses" \
             --description "Tabbed, splittable terminal emulator with SSH sessions" \
             --linux-shortcut --linux-menu-group "System;TerminalEmulator;" \
             --linux-deb-maintainer "mark@katmoda.com" \
             --linux-package-deps 'libasound2t64 | libasound2, libcups2t64 | libcups2' \
             --resource-dir packaging/linux \
-            --dest dist \
-            $ICON_ARG
-          # jpackage names the file jterm_<app_version>_amd64.deb; give it the
-          # display version. Skip the rename when they already match (no dashed
-          # prerelease suffix), since mv onto itself errors under `sh -e`.
+            --dest dist
+          # jpackage copies the app image without its file times: put the jar's back (AOT cache).
+          sh .github/deb-restore-jar-time.sh dist/*.deb "$(stat -c %Y image/jterm/lib/app/jterm.jar)"
           src="$(ls dist/*.deb)"
           dst="dist/jterm_${{ needs.version.outputs.version }}_amd64.deb"
           [ "$src" != "$dst" ] && mv "$src" "$dst" || true
           ls -la dist
+      # Installs the DEB and starts the installed jterm once with -XX:AOTMode=on. xdg-utils goes
+      # in first: the package's postinst calls xdg-desktop-menu, and this minimal image has no
+      # applications folder for it.
+      - name: Check AOT cache in the installed DEB
+        run: |
+          apt-get install -y --no-install-recommends xvfb xauth xdg-utils libxext6 libxrender1 libxtst6 libxi6 fontconfig fonts-dejavu-core
+          mkdir -p /usr/share/applications
+          apt-get install -y ./dist/*.deb
+          xvfb-run -a .github/build-aot-cache.sh --verify-only /opt/jterm/bin/jterm
       - uses: actions/upload-artifact@v7
         with:
           name: jterm-deb

@@ -385,6 +385,34 @@ public final class MainWindow implements TerminalWindow, TerminalServices {
     }
 
     /**
+     * The AOT training run ({@link AotTraining}): polls until the first terminal pane has settled,
+     * then leaves through {@link #shutdown()} like File → Quit, without the question. Exits with
+     * {@link AotTraining#FAILED_EXIT_STATUS} when no pane opened in time, so the packaging step
+     * fails instead of recording a cache of a broken start. Called by {@link Main} after
+     * {@link #show()}, only when the switch is set. EDT.
+     */
+    void exitAfterTraining() {
+        long startedAt = System.currentTimeMillis();
+        Long[] paneSince = {null};
+        javax.swing.Timer timer = new javax.swing.Timer(AotTraining.POLL_MILLIS, null);
+        timer.addActionListener(e -> {
+            long now = System.currentTimeMillis();
+            PaneGrid grid = tabPane.currentGrid();
+            boolean open = grid != null && grid.activePane() != null;
+            paneSince[0] = open ? (paneSince[0] == null ? now : paneSince[0]) : null;
+            AotTraining.Verdict verdict = AotTraining.decide(startedAt, paneSince[0], now);
+            if (verdict == AotTraining.Verdict.WAIT) {
+                return;
+            }
+            timer.stop();
+            LOG.info("AOT training run {}", verdict == AotTraining.Verdict.DONE ? "complete" : "failed: no terminal pane opened");
+            shutdown();
+            System.exit(verdict == AotTraining.Verdict.DONE ? 0 : AotTraining.FAILED_EXIT_STATUS);
+        });
+        timer.start();
+    }
+
+    /**
      * What quitting would end, across every window, for the macOS quit confirmation. A terminal pane
      * counts while its session is alive (not on its "session stopped" screen), an RDP pane while it is
      * connected or connecting, and an SFTP browser while it is open.

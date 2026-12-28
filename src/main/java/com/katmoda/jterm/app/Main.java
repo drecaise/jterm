@@ -42,9 +42,26 @@ public final class Main {
     public static void main(String[] args) {
         setLinuxApplicationName(APP_ID);
         FontResources.register();
+        boolean aotTraining = AotTraining.requested();
+        if (aotTraining) {
+            AotTraining.startWatchdog();
+        }
         SwingUtilities.invokeLater(() -> {
-            ThemeManager.get().install();
-            new MainWindow().show();
+            try {
+                ThemeManager.get().install();
+                MainWindow window = new MainWindow();
+                window.show();
+                if (aotTraining) {
+                    window.exitAfterTraining();
+                }
+            } catch (RuntimeException | Error e) {
+                if (aotTraining) {
+                    // A start that failed must not be recorded as the cache.
+                    e.printStackTrace();
+                    AotTraining.fail("startup threw " + e);
+                }
+                throw e;
+            }
         });
     }
 

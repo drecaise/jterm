@@ -1,6 +1,6 @@
 # jterm
 
-A cross-platform desktop **terminal emulator** built in Java 21 (Swing + FlatLaf +
+A cross-platform desktop **terminal emulator** built in Java 25 (Swing + FlatLaf +
 JediTerm + pty4j). It supports tabbed windows, a splittable pane grid, a saved-sessions
 sidebar with SSH connections, drag-and-drop session launching, input broadcast, and
 light/dark theming that follows the host OS style.
@@ -43,7 +43,7 @@ Decision Records.
 
 ## Requirements
 
-- **JDK 21** (build and run).
+- **JDK 25** (build and run).
 - **Maven 3.9+** (build).
 - Per-OS, for transparently remembering the vault master password (optional — without it you
   are simply prompted for the master password each launch):
@@ -86,7 +86,7 @@ Each [GitHub Release](https://github.com/drecaise/jterm/releases) ships download
 | Windows | `jterm-<version>.msi` | Run the installer |
 | macOS | `jterm-<version>-arm64.dmg` (Apple Silicon) or `-x64.dmg` (Intel) | Open the disk image, drag to Applications |
 | Linux | `jterm-<version>.flatpak` | `flatpak install jterm-<version>.flatpak` |
-| Any OS | `jterm-<version>.jar` | `java -jar jterm-<version>.jar` (needs a JRE 21) |
+| Any OS | `jterm-<version>.jar` | `java -jar jterm-<version>.jar` (needs a JRE 25) |
 
 The MSI, DMG and Flatpak bundle their own Java runtime, so end users don't need a separate
 JDK/JRE; only the bare `.jar` requires one.

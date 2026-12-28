@@ -4,7 +4,7 @@ runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 # Provides a JDK at build time; its install.sh copies a JRE into /app at /app/jre.
 sdk-extensions:
-  - org.freedesktop.Sdk.Extension.openjdk21
+  - org.freedesktop.Sdk.Extension.openjdk25
 command: jterm
 
 finish-args:
@@ -25,7 +25,7 @@ modules:
   - name: openjdk
     buildsystem: simple
     build-commands:
-      - /usr/lib/sdk/openjdk21/install.sh
+      - /usr/lib/sdk/openjdk25/install.sh
 
   # ---- RDP helper (native/rdp-helper) and the FreeRDP it runs ----
   # Built against the runtime's OpenSSL and zlib. FreeRDP's version must match
@@ -173,9 +173,20 @@ modules:
 
   - name: jterm
     buildsystem: simple
+    # The AOT cache is recorded by starting jterm once, here: build-aot-cache.sh runs the real
+    # launcher with -Djterm.aotTraining=true (docs/superpowers/specs/2026-11-24-startup-aot-cache-design.md).
+    # That needs an X display: Xvfb in CI, started before flatpak-builder with DISPLAY set.
+    build-options:
+      build-args:
+        - --share=ipc
+        - --socket=x11
     build-commands:
       - install -Dm644 jterm.jar /app/share/jterm/jterm.jar
+      # ostree stores every file with modification time 0, and the JVM uses the cache only while
+      # the jar's time is the one it was recorded with: give it that time before recording.
+      - touch -m -d @0 /app/share/jterm/jterm.jar
       - install -Dm755 jterm.sh  /app/bin/jterm
+      - sh build-aot-cache.sh /app/bin/jterm /app/share/jterm/jterm.aot
       - install -Dm644 com.katmoda.jterm.desktop /app/share/applications/com.katmoda.jterm.desktop
       - install -Dm644 com.katmoda.jterm-128.png /app/share/icons/hicolor/128x128/apps/com.katmoda.jterm.png
       - install -Dm644 com.katmoda.jterm-256.png /app/share/icons/hicolor/256x256/apps/com.katmoda.jterm.png
@@ -184,6 +195,8 @@ modules:
         path: jterm.jar
       - type: file
         path: jterm.sh
+      - type: file
+        path: ../../.github/build-aot-cache.sh
       - type: file
         path: com.katmoda.jterm.desktop
       - type: file

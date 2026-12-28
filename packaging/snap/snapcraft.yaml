@@ -1,6 +1,6 @@
 name: jterm                      # snap names are lowercase, no dots (can't be com.katmoda.jterm)
 title: jterm
-base: core24                     # Ubuntu 24.04 userspace; ships openjdk-21
+base: core24                     # Ubuntu 24.04 userspace; openjdk-25 from noble-updates
 version: '0.0.0'                 # placeholder; CI rewrites this before building (see release.yml)
 summary: Tabbed, splittable terminal emulator with SSH sessions
 description: |
@@ -26,7 +26,7 @@ parts:
     plugin: dump
     source: .                    # CI stages jterm.jar + the icon PNG into this dir
     stage-packages:
-      - openjdk-21-jre           # full (non-headless) JRE: Swing/AWT need X11 libs
+      - openjdk-25-jre           # full (non-headless) JRE: Swing/AWT need X11 libs
     build-attributes:
       - enable-patchelf          # relocate the bundled JRE's libs for a classic snap
     organize:

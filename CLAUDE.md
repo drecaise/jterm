@@ -4,17 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`jterm` — a Java 21 Swing desktop terminal emulator: tabbed windows, a uniform 3×3
+`jterm` — a Java 25 Swing desktop terminal emulator: tabbed windows, a uniform 3×3
 splittable pane grid, a saved-sessions sidebar (folders + SSH/RDP sessions with icons),
 drag-and-drop session launching, input broadcast, light/dark theming, and SSH with
 ssh-agent + key + password auth backed by an encrypted credential vault.
 
 ## Build & run
 
-**Maven is not on PATH here** — it was downloaded to `/home/mark/apache-maven-3.9.11`. Prefix it:
+**Maven is not on PATH here** — it was downloaded to `/home/mark/apache-maven-3.9.11`. Prefix it.
+The code targets **Java 25** (`maven.compiler.release`), and the system `java` here is still 21:
+Temurin 25 is unpacked in `~/.jdks/jdk-25.0.5.1+2`.
 
 ```bash
-export PATH=/home/mark/apache-maven-3.9.11/bin:$PATH
+export JAVA_HOME=~/.jdks/jdk-25.0.5.1+2
+export PATH=$JAVA_HOME/bin:/home/mark/apache-maven-3.9.11/bin:$PATH
 mvn -q compile                       # compile
 mvn -q exec:java                     # run from classes (launches the Swing GUI)
 mvn -q package -DskipTests           # build the shaded fat jar → target/jterm.jar
@@ -298,6 +301,50 @@ Ctrl+F on an SSH pane left JediTerm's own find (also Ctrl+F) unreachable there. 
 **parsed `KeyStroke`s**, since the first-run file says `"control F"` and a save from the shortcut
 editor says `"ctrl pressed F"`, and it leaves the binding alone if another action already holds the
 new stroke.
+
+### Startup runs from an AOT cache recorded in CI
+
+Design, measurements and decisions: `docs/superpowers/specs/2026-11-24-startup-aot-cache-design.md`.
+Startup is almost all class loading and linking (~5,300 classes; RDP is already loaded on demand, 6
+classes). Every installer ships a JDK 25 AOT cache (`jterm.aot`, ~47 MB) beside the jar: on the
+Win11 VM the window appears after ~1.08 s instead of ~2.0 s. Sharp edges:
+- **The cache is recorded by the shipped launcher, as the last step before the installer**
+  (`.github/build-aot-cache.ps1` / `.sh`): app image → record → create → name it in `jterm.cfg` → verify
+  with `-XX:AOTMode=on` (which refuses to start on an unusable cache; the default `auto` starts
+  without it and only prints a warning). **Nothing may touch the jar or the runtime after
+  training**: the JVM compares the jar's size and exact modification time (the runtime's `modules`
+  file is exempt). The one-step `-XX:AOTCacheOutput` can't be used: it runs `bin/java`, which
+  jpackage runtimes don't have.
+- **Training ends from inside**: `-Djterm.aotTraining=true` (`app.AotTraining`, read once in
+  `Main`) leaves through `MainWindow.shutdown()` 3 s after the first terminal pane opened, exit
+  status 3 if none opened in 60 s. **Exit 0 must mean success**: a non-daemon watchdog started in
+  `Main` (exit 3 after 120 s) and a catch around startup exist because a start with no desktop
+  session let AWT shut down and the JVM exit 0, which recorded and "verified" a broken cache. The JVM writes the recording only at a clean exit, and on Windows
+  `jterm.exe` runs the JVM as a **child process**: closing it from outside never worked (a
+  `taskkill` to the launcher shows a "GetMessage() failed … 1400" box). Training only covers startup
+  on purpose: every class in the cache is loaded at every start.
+- Training always runs with an empty throwaway config (`user.home`, `APPDATA`, `LOCALAPPDATA`), so
+  no vault, session or host can reach the cache. **Never let jterm create a cache at run time** in a
+  user-writable folder: that would be a new code input into the process holding the unlocked vault.
+- **jpackage copies an app image without its file times** (RPM, DEB, DMG), and an MSI cabinet
+  stores local time in 2-second steps, so every format puts the trained jar's time back (spec,
+  section 3b): the MSI with a custom action at install (`packaging/windows/main.wxs`, jpackage's
+  template plus two marked blocks: **re-sync on a JDK bump**; `packaging/windows/msi-ca/`), the RPM
+  with a `touch` in `packaging/rpm/jterm.spec` (`JTERM_JAR_MTIME`), the DEB and DMG by repacking
+  (`.github/deb-restore-jar-time.sh`, `.github/dmg-restore-jar-time.sh`). The Flatpak sets the jar to
+  time 0 before recording (ostree's time); the Snap records through the installed snap
+  (`--record-only`) and packs the cache in. **Every packaging job installs its package and runs
+  `--verify-only` on the installed launcher** (the MSI in a non-UTC zone): keep that check when
+  touching packaging, it is the only thing that notices a lost time.
+- The RPMs and the DEB share **one** app image recorded in `build-linux-image` and handed over as a
+  tar (an artifact zip loses times); Rocky 10 has no Xvfb (checks run under `xwfb-run` + weston).
+  The Flatpak records inside `flatpak-builder` (`--socket=x11` build arg, Xvfb started first), where
+  `flatpak-spawn --host` can't work, which is why training settles on an open *pane*, alive or not.
+- JDK 25 warns about restricted native calls (FlatLaf, JNA, pty4j): the jar manifest has
+  `Enable-Native-Access: ALL-UNNAMED`, and jpackage launchers (classpath mode, manifest ignored)
+  get `--enable-native-access=ALL-UNNAMED` as a java-option.
+- Timing GUI startup on the Win11 VM without the user: a `/IT` scheduled task as `user` running
+  `C:\Users\user\bench\bench.ps1` (isolated config; measures until the child JVM's window appears).
 
 ### Every way out runs `MainWindow.shutdown()`, and macOS asks first
 The close button, File → Quit and the macOS quit handler (`app.AppQuitHandler`: Cmd+Q, Dock → Quit,

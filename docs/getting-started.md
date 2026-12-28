@@ -12,7 +12,7 @@ The easiest way to run jterm is a pre-built binary from the
 | Linux | `jterm-<version>.flatpak` | `flatpak install jterm-<version>.flatpak` |
 | Linux (RHEL family) | `jterm-<version>.x86_64.rpm` | `sudo dnf install ./jterm-<version>.x86_64.rpm` |
 | Linux | `jterm-<version>.snap` | `sudo snap install --classic --dangerous jterm-<version>.snap` |
-| Any OS | `jterm-<version>.jar` | `java -jar jterm-<version>.jar` (needs a JRE 21) |
+| Any OS | `jterm-<version>.jar` | `java -jar jterm-<version>.jar` (needs a JRE 25) |
 
 Everything except the bare `.jar` bundles its own Java runtime, so you don't need a separate
 JDK/JRE. The RPM is built on **Rocky Linux 10**, so it's the right pick for Rocky/RHEL/Alma

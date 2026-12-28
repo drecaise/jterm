@@ -1,6 +1,6 @@
 # jterm User Manual
 
-**jterm** is a cross-platform desktop **terminal emulator** built in Java 21. It gives you
+**jterm** is a cross-platform desktop **terminal emulator** built in Java 25. It gives you
 tabbed windows, a uniform splittable pane grid, a saved-sessions sidebar for organising SSH
 connections, drag-and-drop session launching, input broadcast, an SFTP file browser, SSH port
 forwarding, and light/dark theming that follows your operating system.
