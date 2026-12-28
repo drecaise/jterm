@@ -6,10 +6,10 @@
 
     <groupId>com.katmoda</groupId>
     <artifactId>jterm</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.0</version>
     <packaging>jar</packaging>
     <name>jterm</name>
-    <description>Java 21 tabbed/splittable terminal emulator with SSH sessions</description>
+    <description>Java 25 tabbed/splittable terminal emulator with SSH sessions</description>
     <inceptionYear>2026</inceptionYear>
 
     <licenses>
