@@ -33,11 +33,11 @@ by `native/rdp-helper/FREERDP_VERSION`, on Windows by the `vcpkg.json` baseline,
 
 | Library | Version | Bundled on | License | License text |
 |---|---|---|---|---|
-| FreeRDP (libfreerdp, libfreerdp-client, WinPR) | 3.33.0 | all targets | Apache-2.0 | https://github.com/FreeRDP/FreeRDP/blob/master/LICENSE |
-| OpenSSL | 3.6.5 (Windows), 3.5.9 (macOS) | Windows, macOS (Linux uses the system OpenSSL 3) | Apache-2.0 | https://www.openssl.org/source/license.html |
-| zlib | 1.3.2 | Windows (Linux and macOS use the system zlib) | Zlib | https://zlib.net/zlib_license.html |
+| FreeRDP (libfreerdp, libfreerdp-client, WinPR) | 3.35.0 | all targets | Apache-2.0 | https://github.com/FreeRDP/FreeRDP/blob/master/LICENSE |
+| OpenSSL | 3.5.10 | Windows, macOS (Linux uses the system OpenSSL 3) | Apache-2.0 | https://www.openssl.org/source/license.html |
+| zlib | 1.4 | Windows (Linux and macOS use the system zlib) | Zlib | https://zlib.net/zlib_license.html |
 | cJSON | 1.7.19 (Windows, macOS), distribution package (Linux) | all targets | MIT | https://github.com/DaveGamble/cJSON/blob/master/LICENSE |
-| pcsc-lite client library (libpcsclite) | 2.5.3 | Flatpak only (other packages use the system's PC/SC); loaded by jterm itself for RDP smart cards, not by the helper | BSD-3-Clause | https://github.com/LudovicRousseau/PCSC/blob/master/COPYING |
+| pcsc-lite client library (libpcsclite) | 2.5.5 | Flatpak only (other packages use the system's PC/SC); loaded by jterm itself for RDP smart cards, not by the helper | BSD-3-Clause | https://github.com/LudovicRousseau/PCSC/blob/master/COPYING |
 | Microsoft Visual C++ runtime | 14.x | Windows | Microsoft redistributable | https://visualstudio.microsoft.com/license-terms/ |
 
 On Windows, H.264 decoding uses the operating system's Media Foundation decoder; no H.264 codec is

@@ -12,10 +12,11 @@ fails the build at the apply step, and the build scripts then check the result (
 
 --- a/libfreerdp/crypto/tls.c
 +++ b/libfreerdp/crypto/tls.c
-@@ -1644,131 +1644,17 @@
+@@ -1680,132 +1680,18 @@ static BOOL tls_extract_full_pem(const rdpCertificate* cert, BYTE** PublicKey,
+ 	return *PublicKey != nullptr;
  }
  
- WINPR_ATTR_NODISCARD
+-WINPR_ATTR_NODISCARD
 -static int tls_config_parse_bool(WINPR_JSON* json, const char* opt)
 -{
 -	WINPR_JSON* val = WINPR_JSON_GetObjectItemCaseSensitive(json, opt);
@@ -92,7 +93,7 @@ fails the build at the apply step, and the build scripts then check the result (
 -	return 0;
 -}
 -
--WINPR_ATTR_NODISCARD
+ WINPR_ATTR_NODISCARD
  static int tls_config_check_certificate(const rdpCertificate* cert, BOOL* pAllowUserconfig)
  {
  	WINPR_ASSERT(cert);
@@ -149,4 +150,4 @@ fails the build at the apply step, and the build scripts then check the result (
 +	return 0;
  }
  
- int tls_verify_certificate(rdpTls* tls, const rdpCertificate* cert, const char* hostname,
+ /* The RDP file property 'authentication level:i:0' (connect without warning if server

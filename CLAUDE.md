@@ -64,7 +64,8 @@ system-wide folder is `%ProgramData%\jterm\jterm-rdp-helper\`, which any local u
   included), the CredSSP file (its `SspiModule` names a library that is then *loaded*), the
   NTLM/Negotiate files and `remotefx.json`. Found by running the helper under `strace`; do that
   again after a FreeRDP bump (`strace -f -e trace=openat` around `smoke-test.py`) and look for new
-  config names.
+  config names (3.35 added `aad-clouds.json`: the system-wide path is only checked for existence, the
+loader refuses to open it). `git apply` takes no fuzz, so "applies with `patch`" proves nothing.
 A patch that stops applying fails the build; regenerate it against the new tag rather than dropping
 it. Not covered: on Linux and macOS WinPR's registry emulation still looks for
 `<build prefix>/etc/.../HKLM.reg`, a path only root can create on a user's machine.
@@ -73,7 +74,10 @@ Its `macos-deps` job (`.github/check-macos-deps.sh`, same conventions) covers th
 the macOS helper bundles: a newer OpenSSL patch release in the pinned series (3.5, LTS) or a newer
 cJSON, more than 14 days old, fails, as does a pinned sha256 that no longer matches. Both pins
 (version + sha256) live in `native/rdp-helper/build-freerdp-macos.sh`; bumping either also means
-`THIRD-PARTY-LICENSES.md` and `src/main/resources/third-party-licenses.txt`.
+`THIRD-PARTY-LICENSES.md` and `src/main/resources/third-party-licenses.txt`. **No check covers the
+Windows helper's OpenSSL, zlib and cJSON**: they come from vcpkg at `vcpkg.json`'s
+`builtin-baseline`, so move that along on an OpenSSL bump (it once sat on 3.6 after that series went
+end of life; since 2026-12-02 vcpkg's `openssl` is the 3.5 LTS).
 
 Its `pcsc-lite` job (`.github/check-pcsc-lite.sh`, same conventions; try a candidate with
 `PCSC_LITE_CHECK_VERSION=<version>`) covers the pcsc-lite client library the **Flatpak** builds
@@ -590,7 +594,7 @@ Sharp edges, all commented in place:
     (`terminal.rdp.RdpStats`, Swing-free) and keeps it **out of the stderr tail**, and the pane adds
     its copy and paint times. Shown by "Show performance" on the status label's menu. Measure with
     it before optimising further. No protocol change: an older helper simply sends no statistics.
-  - FreeRDP 3.33 already defaults to network auto-detect, progressive off and frame acknowledgement,
+  - FreeRDP (since 3.33) already defaults to network auto-detect, progressive off and frame acknowledgement,
     so `/network:lan` and `/gfx-progressive:off` advice doesn't apply. UDP (`WITH_RDPEUDP`) exists
     but is experimental and not built.
 - **Cursor size:** AWT stretches custom cursors to the platform's best size (48×48 at 150%), so the
@@ -599,7 +603,13 @@ Sharp edges, all commented in place:
   and scale per monitor over Display Control, which is also what resizes the remote desktop to the
   pane. GNOME still renders at 100% for 150% (fractional scaling needs mutter's experimental flag).
 - **H.264** is advertised only when the helper's decoder actually starts (Media Foundation on
-  Windows). Servers without a hardware encoder (orion: no VA-API driver) still send RemoteFX.
+  Windows). Servers without a hardware encoder still send RemoteFX, and so does GNOME Remote
+  Desktop 49 on Intel/AMD **with** one: its Vulkan + VA-API H.264 path runs only under
+  `GNOME_REMOTE_DESKTOP_DEBUG=vkva-renderer` (NVENC needs no flag). orion (Lunar Lake) has it set in
+  a user drop-in on `gnome-remote-desktop-handover.service`, plus `INTEL_DEBUG=noccs`: without it
+  the screen stream negotiates the compressed `I915_FORMAT_MOD_4_TILED_LNL_CCS` modifier and the
+  H.264 picture arrives green, text cut into repeated columns. That is a server bug, not the
+  helper's decoder: the scrambled frames decode cleanly as what they are.
 - **Clipboard is per session and opens no channel unless asked** (`redirectClipboard`, plus
   `clipboardToRemote` for the other direction; both go to the helper as CONNECT's `clipboardFlags`,
   protocol v2). With both off the helper never sets `FreeRDP_RedirectClipboard`, so the server cannot
@@ -639,7 +649,7 @@ Sharp edges, all commented in place:
   - FreeRDP's cliprdr calls run on the RDP thread; the stdin reader thread only queues a `ClipJob`
     and signals `g_clip_event`, like the monitor layout. Don't call the channel from the reader.
 - **H.264 decoders, and why Linux downloads one.** Windows uses Media Foundation, macOS has VideoToolbox
-  built into FreeRDP 3.33 (`WITH_APPLE_VIDEOTOOLBOX`, part of the OS, nothing to download). On Linux FreeRDP is
+  built into FreeRDP since 3.33 (`WITH_APPLE_VIDEOTOOLBOX`, part of the OS, nothing to download). On Linux FreeRDP is
   built with `WITH_OPENH264_LOADING` (headers only, from a pinned Cisco source tarball; configure
   insists on a library file, so it gets an empty placeholder) and the packages carry **no codec**:
   Cisco's patent license covers only the binary *Cisco* delivers to the user's machine, separately,
